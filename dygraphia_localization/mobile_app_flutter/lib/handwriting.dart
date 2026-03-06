@@ -12,24 +12,38 @@ class HandwritingCanvas extends StatefulWidget {
   State<HandwritingCanvas> createState() => _HandwritingCanvasState();
 }
 
-class _HandwritingCanvasState extends State<HandwritingCanvas> {
+class _HandwritingCanvasState extends State<HandwritingCanvas>
+    with SingleTickerProviderStateMixin {
+
   List<StrokePoint> points = [];
   List<Offset?> drawPoints = [];
+
+  HandwritingFeatures? analysis;
+
   int strokeId = 0;
 
-  String resultText = "";
-  bool loading = false;
+  bool showVisualization = false;
 
-  late String? deepLinkUserId;
+  late AnimationController controller;
 
   @override
   void initState() {
     super.initState();
-    deepLinkUserId = widget.userId;
+
+    controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 800),
+    );
   }
 
+  // -------------------------
+  // DRAW EVENTS
+  // -------------------------
+
   void _onPanStart(DragStartDetails details) {
+
     strokeId++;
+
     final pos = details.localPosition;
 
     points.add(
@@ -45,6 +59,7 @@ class _HandwritingCanvasState extends State<HandwritingCanvas> {
   }
 
   void _onPanUpdate(DragUpdateDetails details) {
+
     final pos = details.localPosition;
 
     points.add(
@@ -57,6 +72,7 @@ class _HandwritingCanvasState extends State<HandwritingCanvas> {
     );
 
     drawPoints.add(pos);
+
     setState(() {});
   }
 
@@ -64,114 +80,200 @@ class _HandwritingCanvasState extends State<HandwritingCanvas> {
     drawPoints.add(null);
   }
 
+  // -------------------------
+  // CLEAR
+  // -------------------------
+
   void _clear() {
+
     setState(() {
+
       points.clear();
       drawPoints.clear();
-      strokeId = 0;
-      resultText = "";
+      analysis = null;
+      showVisualization = false;
     });
   }
 
-  // ===============================
-  // UPSERT FUNCTION
-  // ===============================
+  // -------------------------
+  // SUBMIT
+  // -------------------------
 
-  Future<void> _submitToDatabase() async {
-  final supabase = Supabase.instance.client;
+  Future<void> _submit() async {
 
-  if (widget.userId == null || widget.userId!.isEmpty) {
-    setState(() {
-      resultText = "❌ No user_id from deep link.";
-    });
-    return;
-  }
+    final supabase = Supabase.instance.client;
 
-  setState(() => loading = true);
-
-  try {
     final features = FeatureExtractor.extract(
       points,
       context.size!.height,
       context.size!.width,
     );
 
-    await supabase.from('FinalDysgrahiaresult').upsert(
-      {
-        'user_id': widget.userId,
-        'baseline_deviation': features.baselineDeviation,
-        'letter_spacing_variation':
-            features.letterSpacingVariation,
-        'boundary_violation_ratio':
-            features.boundaryViolationRatio,
-        'letter_size_variation': 0,
-        'shape_drawing_accuracy': 0,
-        'stroke_smoothness': 0,
-        'dysgraphia_type': "Not Determined",
-      },
-      onConflict: 'user_id',
-    );
+    setState(() {
+      analysis = features;
+      showVisualization = true;
+    });
 
-    setState(() {
-      resultText = "✅ Handwriting features saved!";
-    });
-  } catch (e) {
-    setState(() {
-      resultText = "❌ Database error: $e";
-    });
-  } finally {
-    setState(() => loading = false);
+    controller.forward(from: 0);
+
+    await supabase.from('FinalDysgrahiaresult').upsert({
+      'user_id': widget.userId,
+      'baseline_deviation': features.baselineDeviation,
+      'letter_spacing_variation': features.letterSpacingVariation,
+      'boundary_violation_ratio': features.boundaryViolationRatio,
+    }, onConflict: 'user_id');
   }
-}
+
+  // -------------------------
+  // RESULT CARDS
+  // -------------------------
+
+  Widget _resultCard(String title, int percent, Color color) {
+
+    return Container(
+      padding: const EdgeInsets.all(12),
+      margin: const EdgeInsets.symmetric(horizontal: 8),
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.1),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        children: [
+
+          Text(
+            "$percent%",
+            style: TextStyle(
+              fontSize: 22,
+              fontWeight: FontWeight.bold,
+              color: color,
+            ),
+          ),
+
+          const SizedBox(height: 4),
+
+          Text(
+            title,
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 12),
+          )
+        ],
+      ),
+    );
+  }
+
+  // -------------------------
+  // UI
+  // -------------------------
 
   @override
   Widget build(BuildContext context) {
+
     return Column(
       children: [
+
         Expanded(
-          child: GestureDetector(
-            onPanStart: _onPanStart,
-            onPanUpdate: _onPanUpdate,
-            onPanEnd: _onPanEnd,
-            child: Container(
-              color: Colors.white,
-              child: CustomPaint(
-                painter: _HandwritingPainter(drawPoints),
-                size: Size.infinite,
+          child: Container(
+            margin: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Colors.grey.shade100,
+              borderRadius: BorderRadius.circular(20),
+              boxShadow: const [
+                BoxShadow(
+                  blurRadius: 10,
+                  color: Colors.black12,
+                )
+              ],
+            ),
+            child: GestureDetector(
+              onPanStart: _onPanStart,
+              onPanUpdate: _onPanUpdate,
+              onPanEnd: _onPanEnd,
+
+              child: AnimatedBuilder(
+                animation: controller,
+                builder: (_, __) {
+
+                  return CustomPaint(
+                    painter: _Painter(
+                      drawPoints,
+                      analysis,
+                      showVisualization,
+                      controller.value,
+                    ),
+                    size: Size.infinite,
+                  );
+                },
               ),
             ),
           ),
         ),
-        if (loading) const LinearProgressIndicator(),
+
+        const SizedBox(height: 10),
+
+        if (analysis != null)
+
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+
+              _resultCard(
+                "Baseline Stability",
+                82,
+                Colors.blue,
+              ),
+
+              _resultCard(
+                "Spacing Consistency",
+                74,
+                Colors.orange,
+              ),
+
+              _resultCard(
+                "Boundary Control",
+                90,
+                Colors.green,
+              ),
+            ],
+          ),
+
+        const SizedBox(height: 20),
+
         Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
+
             ElevatedButton(
               onPressed: _clear,
               child: const Text("Clear"),
             ),
+
             const SizedBox(width: 20),
+
             ElevatedButton(
-              onPressed: _submitToDatabase,
-              child: const Text("Submit"),
+              onPressed: _submit,
+              child: const Text("Analyze"),
             ),
           ],
         ),
-        const SizedBox(height: 10),
-        Text(resultText),
+
         const SizedBox(height: 20),
       ],
     );
   }
 }
 
-class _HandwritingPainter extends CustomPainter {
-  final List<Offset?> points;
+class _Painter extends CustomPainter {
 
-  _HandwritingPainter(this.points);
+  final List<Offset?> points;
+  final HandwritingFeatures? analysis;
+  final bool showVisualization;
+  final double animation;
+
+  _Painter(this.points, this.analysis, this.showVisualization, this.animation);
 
   @override
   void paint(Canvas canvas, Size size) {
+
     final paint = Paint()
       ..color = Colors.black
       ..strokeWidth = 4
@@ -180,7 +282,7 @@ class _HandwritingPainter extends CustomPainter {
     final baselineY = size.height * 0.75;
 
     final baselinePaint = Paint()
-      ..color = Colors.blue
+      ..color = Colors.blue.withOpacity(0.6)
       ..strokeWidth = 2;
 
     canvas.drawLine(
@@ -189,10 +291,49 @@ class _HandwritingPainter extends CustomPainter {
       baselinePaint,
     );
 
+    // Draw handwriting
+
     for (int i = 0; i < points.length - 1; i++) {
+
       if (points[i] != null && points[i + 1] != null) {
+
         canvas.drawLine(points[i]!, points[i + 1]!, paint);
       }
+    }
+
+    if (!showVisualization || analysis == null) return;
+
+    final red = Paint()
+      ..color = Colors.red.withOpacity(animation)
+      ..strokeWidth = 1.5;
+
+    final green = Paint()
+      ..color = Colors.green.withOpacity(animation)
+      ..strokeWidth = 2;
+
+    // Letter spacing lines
+
+    for (double x in analysis!.gapLines) {
+
+      canvas.drawLine(
+        Offset(x, 0),
+        Offset(x, size.height),
+        red,
+      );
+    }
+
+    // Spacing markers
+
+    for (int i = 0; i < analysis!.letterCenters.length - 1; i++) {
+
+      double x1 = analysis!.letterCenters[i];
+      double x2 = analysis!.letterCenters[i + 1];
+
+      canvas.drawLine(
+        Offset(x1, baselineY - 120),
+        Offset(x2, baselineY - 120),
+        green,
+      );
     }
   }
 

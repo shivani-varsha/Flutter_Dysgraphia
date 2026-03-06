@@ -55,17 +55,19 @@ class _MyAppState extends State<MyApp> {
   }
 
   @override
-void dispose() {
-  _sub?.cancel();
-  super.dispose();
-}
+  void dispose() {
+    _sub?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
       home: Scaffold(
-        appBar: AppBar(title: const Text("Handwriting Capture")),
+        appBar: AppBar(
+          title: const Text("Handwriting Capture"),
+        ),
         body: HandwritingCanvas(userId: userId),
       ),
     );

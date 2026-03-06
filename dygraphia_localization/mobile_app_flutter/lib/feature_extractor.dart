@@ -1,144 +1,188 @@
 import 'dart:math';
 import 'stroke_model.dart';
 
+class LetterBox {
+  final double minX;
+  final double maxX;
+
+  LetterBox(this.minX, this.maxX);
+
+  double get center => (minX + maxX) / 2;
+}
+
 class HandwritingFeatures {
+
   final double baselineDeviation;
   final double boundaryViolationRatio;
   final double letterSpacingVariation;
+
+  final List<StrokePoint> downsampled;
+  final List<LetterBox> letters;
+
+  final List<double> letterCenters;
+  final List<double> gapLines;
+  final List<double> spacings;
+
+  final List<StrokePoint> violations;
 
   HandwritingFeatures({
     required this.baselineDeviation,
     required this.boundaryViolationRatio,
     required this.letterSpacingVariation,
+    required this.downsampled,
+    required this.letters,
+    required this.letterCenters,
+    required this.gapLines,
+    required this.spacings,
+    required this.violations,
   });
 }
 
 class FeatureExtractor {
 
   static HandwritingFeatures extract(
-    List<StrokePoint> points,
-    double canvasHeight,
-    double canvasWidth,
-  ) {
+      List<StrokePoint> points,
+      double canvasHeight,
+      double canvasWidth) {
 
     if (points.isEmpty) {
-      return HandwritingFeatures(
-        baselineDeviation: 0,
-        boundaryViolationRatio: 0,
-        letterSpacingVariation: 0,
-      );
+      throw Exception("No handwriting points");
     }
 
-    // ---------------------------------
-    // 1️⃣ BASELINE DEVIATION
-    // ---------------------------------
+    List<StrokePoint> sampled = _downsample(points, 3);
 
     double baselineY = canvasHeight * 0.75;
 
-    List<double> deviations = [];
+    // ------------------------
+    // BASELINE DEVIATION
+    // ------------------------
 
-    for (var p in points) {
-      deviations.add((p.y - baselineY).abs());
-    }
+    List<double> deviations =
+        sampled.map((p) => (p.y - baselineY).abs()).toList();
 
-    double meanDev = deviations.reduce((a, b) => a + b) / deviations.length;
+    double meanDev =
+        deviations.reduce((a, b) => a + b) / deviations.length;
 
     double variance = deviations
-        .map((d) => pow(d - meanDev, 2))
-        .reduce((a, b) => a + b) /
+            .map((d) => pow(d - meanDev, 2))
+            .reduce((a, b) => a + b) /
         deviations.length;
 
     double baselineDeviation = sqrt(variance) / canvasHeight;
 
-    // ---------------------------------
-    // 2️⃣ BOUNDARY VIOLATION
-    // ---------------------------------
+    // ------------------------
+    // BOUNDARY VIOLATIONS
+    // ------------------------
 
-    double topLine = baselineY - 120;
-    double bottomLine = baselineY + 40;
+    double top = baselineY - 120;
+    double bottom = baselineY + 40;
 
-    int outsideCount = 0;
+    List<StrokePoint> violations = [];
 
-    for (var p in points) {
-      if (p.y < topLine || p.y > bottomLine) {
-        outsideCount++;
+    for (var p in sampled) {
+      if (p.y < top || p.y > bottom) {
+        violations.add(p);
       }
     }
 
-    double boundaryViolationRatio =
-        outsideCount / points.length;
+    double violationRatio =
+        violations.length / sampled.length;
 
-    // ---------------------------------
-    // 3️⃣ LETTER SEGMENTATION (Simple Gap Method)
-    // ---------------------------------
+    // ------------------------
+    // LETTER SEGMENTATION
+    // ------------------------
 
-    List<StrokePoint> sortedPoints = [...points];
-    sortedPoints.sort((a, b) => a.x.compareTo(b.x));
+    sampled.sort((a, b) => a.x.compareTo(b.x));
 
-    List<double> letterCenters = [];
+    List<LetterBox> letters = [];
 
-    double gapThreshold = 25; // tune this
+    double threshold = 25;
 
-    List<StrokePoint> currentLetter = [];
+    double start = sampled.first.x;
 
-    for (int i = 0; i < sortedPoints.length - 1; i++) {
-      currentLetter.add(sortedPoints[i]);
+    for (int i = 0; i < sampled.length - 1; i++) {
 
-      double gap = sortedPoints[i + 1].x - sortedPoints[i].x;
+      double gap = sampled[i + 1].x - sampled[i].x;
 
-      if (gap > gapThreshold) {
-        letterCenters.add(_centerX(currentLetter));
-        currentLetter = [];
+      if (gap > threshold) {
+
+        letters.add(LetterBox(start, sampled[i].x));
+
+        start = sampled[i + 1].x;
       }
     }
 
-    if (currentLetter.isNotEmpty) {
-      letterCenters.add(_centerX(currentLetter));
+    letters.add(LetterBox(start, sampled.last.x));
+
+    // ------------------------
+    // LETTER CENTERS
+    // ------------------------
+
+    List<double> letterCenters =
+        letters.map((l) => l.center).toList();
+
+    // ------------------------
+    // GAP LINES (visual lines)
+    // ------------------------
+
+    List<double> gapLines = [];
+
+    for (int i = 0; i < letters.length - 1; i++) {
+
+      double gapX =
+          (letters[i].maxX + letters[i + 1].minX) / 2;
+
+      gapLines.add(gapX);
     }
 
-    // ---------------------------------
-    // 4️⃣ SPACING VARIATION
-    // ---------------------------------
+    // ------------------------
+    // SPACING
+    // ------------------------
 
     List<double> spacings = [];
 
     for (int i = 0; i < letterCenters.length - 1; i++) {
+
       spacings.add(letterCenters[i + 1] - letterCenters[i]);
     }
 
-    double letterSpacingVariation = 0;
+    double spacingVariation = 0;
 
     if (spacings.length > 1) {
-      double meanSpacing =
+
+      double mean =
           spacings.reduce((a, b) => a + b) / spacings.length;
 
-      double spacingVar = spacings
-          .map((s) => pow(s - meanSpacing, 2))
-          .reduce((a, b) => a + b) /
+      double varianceSpacing = spacings
+              .map((s) => pow(s - mean, 2))
+              .reduce((a, b) => a + b) /
           spacings.length;
 
-      double spacingStd = sqrt(spacingVar);
-
-      letterSpacingVariation =
-          spacingStd / (meanSpacing == 0 ? 1 : meanSpacing);
+      spacingVariation = sqrt(varianceSpacing) / mean;
     }
 
     return HandwritingFeatures(
       baselineDeviation: baselineDeviation,
-      boundaryViolationRatio: boundaryViolationRatio,
-      letterSpacingVariation: letterSpacingVariation,
+      boundaryViolationRatio: violationRatio,
+      letterSpacingVariation: spacingVariation,
+      downsampled: sampled,
+      letters: letters,
+      letterCenters: letterCenters,
+      gapLines: gapLines,
+      spacings: spacings,
+      violations: violations,
     );
   }
 
-  static double _centerX(List<StrokePoint> pts) {
-    double minX = pts.first.x;
-    double maxX = pts.first.x;
+  static List<StrokePoint> _downsample(
+      List<StrokePoint> pts, int step) {
 
-    for (var p in pts) {
-      if (p.x < minX) minX = p.x;
-      if (p.x > maxX) maxX = p.x;
+    List<StrokePoint> out = [];
+
+    for (int i = 0; i < pts.length; i += step) {
+      out.add(pts[i]);
     }
 
-    return (minX + maxX) / 2;
+    return out;
   }
 }
