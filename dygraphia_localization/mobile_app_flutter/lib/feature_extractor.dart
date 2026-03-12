@@ -15,6 +15,8 @@ class HandwritingFeatures {
   final double baselineDeviation;
   final double boundaryViolationRatio;
   final double letterSpacingVariation;
+  final double letterSizeVariation;
+  final double strokeSmoothness;
 
   final List<StrokePoint> downsampled;
   final List<LetterBox> letters;
@@ -29,12 +31,14 @@ class HandwritingFeatures {
     required this.baselineDeviation,
     required this.boundaryViolationRatio,
     required this.letterSpacingVariation,
+    required this.letterSizeVariation,
     required this.downsampled,
     required this.letters,
     required this.letterCenters,
     required this.gapLines,
     required this.spacings,
     required this.violations,
+    required this.strokeSmoothness,
   });
 }
 
@@ -114,6 +118,78 @@ class FeatureExtractor {
 
     letters.add(LetterBox(start, sampled.last.x));
 
+// ------------------------
+// LETTER SIZE VARIATION
+// ------------------------
+
+  List<double> letterHeights = [];
+
+  for (var letter in letters) {
+
+    List<StrokePoint> letterPoints = sampled.where((p) =>
+        p.x >= letter.minX && p.x <= letter.maxX).toList();
+
+    if (letterPoints.isEmpty) continue;
+
+    double minY = letterPoints.map((p) => p.y).reduce(min);
+    double maxY = letterPoints.map((p) => p.y).reduce(max);
+
+    double height = maxY - minY;
+
+    letterHeights.add(height);
+  }
+
+  double letterSizeVariation = 0;
+
+  if (letterHeights.length > 1) {
+
+    double mean =
+        letterHeights.reduce((a, b) => a + b) / letterHeights.length;
+
+    double variance = letterHeights
+        .map((h) => pow(h - mean, 2))
+        .reduce((a, b) => a + b) / letterHeights.length;
+
+    letterSizeVariation = sqrt(variance) / mean;
+  }
+
+  // ------------------------
+// STROKE SMOOTHNESS
+// ------------------------
+
+ List<double> angleChanges = [];
+
+for (int i = 0; i < sampled.length - 2; i++) {
+
+  var p1 = sampled[i];
+  var p2 = sampled[i + 1];
+  var p3 = sampled[i + 2];
+
+  double angle1 = atan2(p2.y - p1.y, p2.x - p1.x);
+  double angle2 = atan2(p3.y - p2.y, p3.x - p2.x);
+
+  double diff = (angle2 - angle1).abs();
+
+  if (diff > pi) {
+    diff = 2 * pi - diff;
+  }
+
+  angleChanges.add(diff);
+}
+
+double strokeSmoothness = 0;
+
+if (angleChanges.length > 2) {
+
+  double mean =
+      angleChanges.reduce((a, b) => a + b) / angleChanges.length;
+
+  double variance = angleChanges
+      .map((a) => pow(a - mean, 2))
+      .reduce((a, b) => a + b) / angleChanges.length;
+
+  strokeSmoothness = sqrt(variance) / pi; // normalize
+}
     // ------------------------
     // LETTER CENTERS
     // ------------------------
@@ -165,6 +241,8 @@ class FeatureExtractor {
       baselineDeviation: baselineDeviation,
       boundaryViolationRatio: violationRatio,
       letterSpacingVariation: spacingVariation,
+      letterSizeVariation: letterSizeVariation,
+      strokeSmoothness: strokeSmoothness,
       downsampled: sampled,
       letters: letters,
       letterCenters: letterCenters,
@@ -173,6 +251,7 @@ class FeatureExtractor {
       violations: violations,
     );
   }
+  
 
   static List<StrokePoint> _downsample(
       List<StrokePoint> pts, int step) {

@@ -116,11 +116,13 @@ class _HandwritingCanvasState extends State<HandwritingCanvas>
 
     controller.forward(from: 0);
 
+    
     await supabase.from('FinalDysgrahiaresult').upsert({
       'user_id': widget.userId,
       'baseline_deviation': features.baselineDeviation,
       'letter_spacing_variation': features.letterSpacingVariation,
       'boundary_violation_ratio': features.boundaryViolationRatio,
+      'letter_size_variation': features.letterSizeVariation,
     }, onConflict: 'user_id');
   }
 
@@ -218,21 +220,31 @@ class _HandwritingCanvasState extends State<HandwritingCanvas>
 
               _resultCard(
                 "Baseline Stability",
-                82,
+                (100 * (1 - analysis!.baselineDeviation)).clamp(0, 100).toInt(),
                 Colors.blue,
               ),
 
               _resultCard(
                 "Spacing Consistency",
-                74,
+                (100 * (1 - analysis!.letterSpacingVariation)).clamp(0, 100).toInt(),
                 Colors.orange,
               ),
 
               _resultCard(
                 "Boundary Control",
-                90,
+                (100 * (1 - analysis!.boundaryViolationRatio)).clamp(0, 100).toInt(),
                 Colors.green,
               ),
+               _resultCard(
+               "Letter Size Consistency",
+                (100 * (1 - analysis!.letterSizeVariation)).clamp(0, 100).toInt(),
+                 Colors.purple,
+            ),
+               _resultCard(
+               "Stroke Smoothness",
+                (100 * (1 - analysis!.strokeSmoothness)).clamp(0, 100).toInt(),
+               Colors.teal,
+      ),
             ],
           ),
 
